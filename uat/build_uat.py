@@ -42,13 +42,16 @@ SCENARIOS = [
      "START/END DAY-MONTH-YEAR, BUDGET, TOTAL_BUDGET, GENDER, AGE_RANGE, MONTH, STAGE, PRICE_TYPE, PRICING_MODEL, BUY_TYPE, REGION, AUDIENCE). "
      "No 'Errores' sheet is created. 5 rows are generated."),
     (D, "1.2", "Validate Missing Mandatory Fields",
-     "Upload UAT_MX_02_campos_faltantes.csv (rows without Target Audience, valid Media Objective, Cost Type, Brand, valid Start Date or Billable Budget).",
+     "Upload UAT_MX_02_campos_faltantes.csv (rows without Target Audience, a recognized taxonomy signal, Cost Type, Brand, valid Start Date or Billable Budget).",
      "10 errors are reported with their row: Row 1 GENDER + AGE_RANGE, Row 2 STAGE, Row 3 PRICING_MODEL, Row 4 BRAND, "
      "Row 5 START_DAY + START_MONTH + START_YEAR + MONTH, Row 6 BUDGET. They also appear in the 'Errores' sheet and the Excel can still be downloaded."),
     (D, "1.3", "Validate Manual Fields",
      "Upload UAT_MX_06_multiplataforma_dv360_meta.csv and review the preview and the Excel.",
-     "CAMPAIGN_GOAL, PO, FREQUENCY, STATUS, IMP_STATUS and BID_TYPE_OPTIMIZATION_TYPE (all platforms), BID_VALUE/KPI_VALUE (DV360 except Campaign), "
-     "BID_VALUE (TikTok) and BUDGET_TYPE (Meta/TikTok) are empty for the user to fill, are highlighted as manual in the preview and are NOT reported as errors."),
+     "PO, STATUS, IMP_STATUS and BID_TYPE_OPTIMIZATION_TYPE (all platforms), BID_VALUE/KPI_VALUE (DV360 except Campaign), "
+     "BID_VALUE (TikTok) and BUDGET_TYPE (Meta/TikTok) are empty for the user to fill. FREQUENCY uses CM values when non-zero, "
+     "inherits through the hierarchy when possible, and remains empty/manual if unresolved. No FREQUENCY cell contains 0x7. "
+     "CAMPAIGN_GOAL is populated from a recognized taxonomy signal or left manual when no signal is found. "
+     "Manual fields are highlighted in the preview and are NOT reported as errors."),
     (D, "1.4", "Date Transformation",
      "Upload UAT_MX_03_casteo_valores.csv (dates in dd/mm/yyyy and yyyy-mm-dd).",
      "START_DAY/START_MONTH/START_YEAR and END_DAY/END_MONTH/END_YEAR are numeric and keep the same date as CM. "
@@ -60,7 +63,7 @@ SCENARIOS = [
     (D, "1.6", "Audience & Stage Transformation",
      "Upload UAT_MX_03_casteo_valores.csv and check GENDER, AGE_RANGE and STAGE.",
      "M_25-44 -> GENDER = Male, AGE_RANGE = 25-44. P_18-65 -> People, 18-65. W_ -> Female. "
-     "Media Objective -> STAGE (Consideration, Conversion)."),
+     "Taxonomy VV -> STAGE Consideration and CAMPAIGN_GOAL Video Views; GMV Max -> Conversion and Sales. Media Objective is ignored."),
     (D, "1.7", "Correct Market in the Output",
      "Process countries/CO_2026.csv and countries/GT_2026.csv, representing Colombia and Guatemala. "
      "Check the country in the preview and downloaded Excel.",
@@ -193,19 +196,19 @@ def write_test_data():
         (country_dir / name).write_bytes(country_data)
 
     write("UAT_MX_02_campos_faltantes.csv", [
-        row("Pinterest", "Hair Care -> CMP_1", **{"Target Audience": ""}),
+        row("Pinterest", "Hair Care -> CMP_1_REACH", **{"Target Audience": ""}),
         row("Pinterest", "Hair Care -> CMP_2", **{"Media Objective": "Otro"}),
-        row("Pinterest", "Hair Care -> CMP_3", **{"Cost Type": "N/A"}),
-        row("Pinterest", "Hair Care -> CMP_4", Brand=""),
-        row("Pinterest", "Hair Care -> CMP_5", **{"Start Date": "fecha"}),
-        row("Pinterest", "Hair Care -> CMP_6", **{"Billable Budget": "N/A"}),
+        row("Pinterest", "Hair Care -> CMP_3_REACH", **{"Cost Type": "N/A"}),
+        row("Pinterest", "Hair Care -> CMP_4_REACH", Brand=""),
+        row("Pinterest", "Hair Care -> CMP_5_REACH", **{"Start Date": "fecha"}),
+        row("Pinterest", "Hair Care -> CMP_6_REACH", **{"Billable Budget": "N/A"}),
     ])
     write("UAT_MX_03_casteo_valores.csv", [
-        row("TikTok", "Hair Care -> CMP_1", **{
+        row("TikTok", "Hair Care -> CMP_1_VV", **{
             "Start Date": "2026-09-05", "End Date": "30/09/2026", "Billable Budget": "$1,234.50",
             "Total Budget": "1.500,25", "Target Audience": "M_25-44", "Media Objective": "Consideration",
             "Allocated Coupons (Planned)": "25"}),
-        row("TikTok", "Hair Care -> CMP_1 -> ADG1_a", **{
+        row("TikTok", "Hair Care -> CMP_1_VV -> ADG1_GMV_Max", **{
             "Start Date": "05/09/2026", "End Date": "2026-09-30", "Billable Budget": "1234.5",
             "Total Budget": "1500.25", "Target Audience": "P_18-65", "Media Objective": "Conversion"}),
     ])

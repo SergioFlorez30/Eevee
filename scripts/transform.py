@@ -118,6 +118,38 @@ def normalize_stage(value):
     value_lower = str(value).lower().strip()
     return STAGE_MAPPING.get(value_lower, "")
 
+
+def taxonomy_stage_goals(taxonomy):
+    """Return distinct stage/goal pairs matched as complete taxonomy tokens."""
+    matches = set()
+    for pattern, stage, goal in TAXONOMY_STAGE_GOAL_SIGNALS:
+        if re.search(rf"(?<![a-z0-9])(?:{pattern})(?![a-z0-9])", str(taxonomy or ""), re.IGNORECASE):
+            matches.add((stage, goal))
+    return matches
+
+
+def resolve_taxonomy_fields_upwards(output_rows):
+    """Fill parent STAGE and CAMPAIGN_GOAL only when descendants unanimously agree."""
+    for row in sorted(output_rows, key=lambda item: len(item.get("__CODE_PARTS", ())), reverse=True):
+        if row.get("STAGE") or row.get("CAMPAIGN_GOAL") or row.get("__TAXONOMY_CONFLICT"):
+            continue
+        path = tuple(row.get("__CODE_PARTS", ()))
+        if not path:
+            continue
+
+        descendant_goals = {
+            (descendant["STAGE"], descendant["CAMPAIGN_GOAL"])
+            for descendant in output_rows
+            if descendant.get("PLATFORM") == row.get("PLATFORM")
+            and len(descendant.get("__CODE_PARTS", ())) > len(path)
+            and tuple(descendant.get("__CODE_PARTS", ()))[:len(path)] == path
+            and descendant.get("STAGE")
+            and descendant.get("CAMPAIGN_GOAL")
+        }
+        if len(descendant_goals) == 1:
+            row["STAGE"], row["CAMPAIGN_GOAL"] = next(iter(descendant_goals))
+
+
 # ============================================================================
 # LINE ITEM PARSING
 # ============================================================================
@@ -570,7 +602,16 @@ def format_frequency(value):
         return ""
     if not re.fullmatch(r"\d+(?:\.\d+)?", value):
         raise ValueError(f"Invalid Frequency '{value}'; expected a number")
+    if Decimal(value) == 0:
+        return ""
     return f"{value}x7"
+
+
+def _frequency_is_missing(value):
+    value = str(value).strip() if value is not None else ""
+    if not value:
+        return True
+    return bool(re.fullmatch(r"\d+(?:\.\d+)?", value) and Decimal(value) == 0)
 
 
 def _frequency_identity(value):
@@ -579,8 +620,9 @@ def _frequency_identity(value):
     return ("raw", value)
 
 
-def resolve_inherited_field_upwards(processed_rows, field, identity_key):
+def resolve_inherited_field_upwards(processed_rows, field, identity_key, is_missing=None):
     """Fill empty fields only when a branch has one unambiguous value."""
+    is_missing = is_missing or (lambda value: not value)
     nodes = {}
     for _, row in processed_rows:
         platform = row["PLATFORM"]
@@ -593,7 +635,7 @@ def resolve_inherited_field_upwards(processed_rows, field, identity_key):
         if not path or row.get("_is_implicit_campaign", False):
             continue
         value = row["_effective_row"].get(field, "")
-        if value:
+        if not is_missing(value):
             nodes[(platform, path)]["values"].setdefault(identity_key(value), value)
 
     ordered_keys = sorted(nodes, key=lambda key: len(key[1]))
@@ -616,7 +658,7 @@ def resolve_inherited_field_upwards(processed_rows, field, identity_key):
         if not path:
             continue
         effective = row["_effective_row"]
-        if effective.get(field) and not row.get("_is_implicit_campaign", False):
+        if not is_missing(effective.get(field, "")) and not row.get("_is_implicit_campaign", False):
             continue
         values = nodes[(row["PLATFORM"], path)]["values"]
         effective[field] = next(iter(values.values())) if len(values) == 1 else ""
@@ -624,6 +666,12 @@ def resolve_inherited_field_upwards(processed_rows, field, identity_key):
 
 def resolve_target_audience_upwards(processed_rows):
     resolve_inherited_field_upwards(processed_rows, "Target Audience", _audience_identity)
+
+
+def resolve_frequency_upwards(processed_rows):
+    resolve_inherited_field_upwards(
+        processed_rows, "Frequency", _frequency_identity, _frequency_is_missing
+    )
 
 
 def generate_ids(processed_rows):
@@ -813,7 +861,6 @@ CM_FIELDS_USED = set(DIRECT_MAPPING.keys()) | {
     "Billable Budget",
     "Total Budget",
     "Target Audience",
-    "Media Objective",
     "Media SubType",
     "OU Media Sub-Type",
     "OU Media SubType",
@@ -831,7 +878,11 @@ def remove_zero_value_duplicates(processed_rows):
         key = (row["PLATFORM"], tuple(row["_code_parts"])) + tuple(
             source.get(field, "") for field in other_fields
         )
-        values = tuple(source.get(field, "") for field in numeric_fields)
+        values = tuple(
+            source.get("_raw_frequency", source.get(field, ""))
+            if field == "Frequency" else source.get(field, "")
+            for field in numeric_fields
+        )
         if not all(re.fullmatch(r"\d+(?:\.\d+)?", value) for value in values):
             continue
         numbers = tuple(Decimal(value) for value in values)
@@ -865,7 +916,6 @@ def transform(cm_rows, filename):
         "Billable Budget",
         "Total Budget",
         "Target Audience",
-        "Media Objective",
         "Line Item",
     }
     
@@ -877,12 +927,16 @@ def transform(cm_rows, filename):
             key: (str(value).strip() if value is not None else "")
             for key, value in row.items()
         }
+        raw_frequency = normalized_row.get("Frequency", "")
+        if _frequency_is_missing(normalized_row.get("Frequency", "")):
+            normalized_row["Frequency"] = ""
 
         line_item = normalized_row.get("Line Item", "")
         lineage_keys = build_lineage_keys(line_item)
 
         # Inherit missing values from ancestor rows in the same lineage.
         effective_row = dict(normalized_row)
+        effective_row["_raw_frequency"] = raw_frequency
         inherited_values = {}
         for lineage_key in lineage_keys:
             cached = inheritance_cache.get(lineage_key, {})
@@ -962,7 +1016,7 @@ def transform(cm_rows, filename):
     processed_rows = remove_zero_value_duplicates(processed_rows)
     processed_rows = inject_implicit_campaigns(processed_rows)
     resolve_target_audience_upwards(processed_rows)
-    resolve_inherited_field_upwards(processed_rows, "Frequency", _frequency_identity)
+    resolve_frequency_upwards(processed_rows)
     id_map = generate_ids(processed_rows)
     
     # ========== PASS 3: Build output rows ==========
@@ -1044,8 +1098,20 @@ def transform(cm_rows, filename):
         output_row["GENDER"] = extract_gender(target_audience)
         output_row["AGE_RANGE"] = extract_age_range(target_audience)
         
-        # Normalize STAGE
-        output_row["STAGE"] = normalize_stage(original_row.get("Media Objective", ""))
+        signals = set()
+        for taxonomy in reversed(row_data.get("_code_parts", ())):
+            if not taxonomy.startswith("__implicit_"):
+                signals = taxonomy_stage_goals(taxonomy)
+                if signals:
+                    break
+        signal_stages = {stage for stage, _ in signals}
+        output_row["STAGE"] = next(iter(signal_stages)) if len(signal_stages) == 1 else ""
+        output_row["CAMPAIGN_GOAL"] = next(iter(signals))[1] if len(signals) == 1 else ""
+        output_row["__TAXONOMY_CONFLICT"] = len(signals) > 1
+
+        row_number = len(output_rows) + 1
+        if len(signals) > 1:
+            errors.append(f"Row {row_number}: Conflicting taxonomy signals for STAGE or CAMPAIGN_GOAL")
         
         # Set PRICE_TYPE
         output_row["PRICE_TYPE"] = PRICE_TYPE
@@ -1101,6 +1167,7 @@ def transform(cm_rows, filename):
 
     # Parent campaigns can inherit budget totals from immediate children when parent is 0/empty.
     reconcile_parent_budgets(output_rows)
+    resolve_taxonomy_fields_upwards(output_rows)
     
     # ========== VALIDATION ==========
     for row in output_rows:
@@ -1111,6 +1178,8 @@ def transform(cm_rows, filename):
         
         # Fields that must always be present
         mandatory_fields = set(ALFRED_MANDATORY)
+        if row.get("__IMPLICIT") and level == "Campaign":
+            mandatory_fields.discard("STAGE")
         
         # PACING is mandatory only for DV360 (but NOT for Campaign level)
         if platform == "DV360" and level != "Campaign":

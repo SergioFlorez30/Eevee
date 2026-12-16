@@ -232,7 +232,7 @@ ALFRED_MANDATORY = [
 ]
 
 # ============================================================================
-# STAGE MAPPING: Normalize Media Objective to valid STAGE values
+# Reserved Media Objective mapping; STAGE currently comes only from taxonomy.
 # ============================================================================
 STAGE_MAPPING = {
     "performance": "Awareness",
@@ -241,6 +241,14 @@ STAGE_MAPPING = {
     "consideration": "Consideration",
     "conversion": "Conversion",
 }
+
+# Taxonomy signals use token boundaries; spaces may also be underscores or hyphens.
+TAXONOMY_STAGE_GOAL_SIGNALS = [
+    (r"bawa|reach|awr|non[\s_-]*skip(?:[\s_-]*video)?|bumper|ox[\s_-]+video|pr[\s_-]+video|top[\s_-]*views?", "Awareness", "Reach"),
+    (r"vv|vdvs|eng|(?<!non)(?<!non-)(?<!non_)(?<!non )skip|trueview", "Consideration", "Video Views"),
+    (r"traf|traffic", "Consideration", "Site Traffic"),
+    (r"gmv[\s_-]+max", "Conversion", "Sales"),
+]
 
 # ============================================================================
 # CAMPAIGN GOAL OPTIONS BY STAGE

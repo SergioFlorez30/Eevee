@@ -12,6 +12,7 @@ from scripts.transform import (
     normalize_stage,
     parse_date,
     resolve_pricing_model,
+    taxonomy_stage_goals,
 )
 
 
@@ -126,6 +127,41 @@ class TestStage:
     )
     def test_normalize_stage(self, objective, stage):
         assert normalize_stage(objective) == stage
+
+    @pytest.mark.parametrize(
+        "signal, expected",
+        [
+            ("bawa", ("Awareness", "Reach")),
+            ("REACH", ("Awareness", "Reach")),
+            ("AWR", ("Awareness", "Reach")),
+            ("NonSkip", ("Awareness", "Reach")),
+            ("NONSKIPVIDEO", ("Awareness", "Reach")),
+            ("nonskipvideo", ("Awareness", "Reach")),
+            ("NON-SKIP", ("Awareness", "Reach")),
+            ("Non-Skip Video", ("Awareness", "Reach")),
+            ("bumper", ("Awareness", "Reach")),
+            ("OX video", ("Awareness", "Reach")),
+            ("PR_video", ("Awareness", "Reach")),
+            ("VV", ("Consideration", "Video Views")),
+            ("VDVs", ("Consideration", "Video Views")),
+            ("ENG", ("Consideration", "Video Views")),
+            ("skip", ("Consideration", "Video Views")),
+            ("true-SKIP", ("Consideration", "Video Views")),
+            ("TrueView", ("Consideration", "Video Views")),
+            ("TopView", ("Awareness", "Reach")),
+            ("Top views", ("Awareness", "Reach")),
+            ("TRAF", ("Consideration", "Site Traffic")),
+            ("traffic", ("Consideration", "Site Traffic")),
+            ("GMV Max Product", ("Conversion", "Sales")),
+            ("GMV-Max LIVE", ("Conversion", "Sales")),
+        ],
+    )
+    def test_senales_taxonomia(self, signal, expected):
+        assert taxonomy_stage_goals(f"ABC_{signal}_2026") == {expected}
+
+    @pytest.mark.parametrize("text", ["skipping", "superreach", "traffic123", "vvideo", "nonskipvideotest"])
+    def test_no_coincide_con_partes_de_palabras(self, text):
+        assert taxonomy_stage_goals(text) == set()
 
 
 class TestPlatform:

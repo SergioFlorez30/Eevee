@@ -8,7 +8,7 @@ from tests.conftest import build_csv, cm_row, run_transform
 @pytest.mark.parametrize(
     "value, expected",
     [("1", "1x7"), ("3", "3x7"), (" 2 ", "2x7"), ("1.5", "1.5x7"),
-     (0, "0x7"), ("", ""), (None, "")],
+     (0, ""), ("0", ""), ("0.0", ""), ("", ""), (None, "")],
 )
 def test_formato(value, expected):
     assert format_frequency(value) == expected
@@ -33,6 +33,9 @@ def test_frecuencia_invalida_se_reporta(value):
         ("3", ["1", "2"], ["3x7", "1x7", "2x7"]),
         ("", ["2", ""], ["2x7", "2x7", "2x7"]),
         ("", ["", ""], ["", "", ""]),
+        ("1", ["0", "0"], ["1x7", "1x7", "1x7"]),
+        ("0", ["1", "0"], ["1x7", "1x7", "1x7"]),
+        ("0", ["1", "2"], ["", "1x7", "2x7"]),
     ],
 )
 def test_herencia_bidireccional(platform, parent, children, expected):
@@ -45,14 +48,31 @@ def test_herencia_bidireccional(platform, parent, children, expected):
     assert [row["FREQUENCY"] for row in real_rows] == expected
 
 
-@pytest.mark.parametrize("second", ["2", "3"])
+@pytest.mark.parametrize("second", ["0", "2", "3"])
 def test_padres_generados_dv360_respetan_consenso(second):
     rows, _ = run_transform([
         cm_row("DV360", "CMP_1 -> IO1_a -> LI1_a -> ADG1_a", Frequency="2"),
         cm_row("DV360", "CMP_1 -> IO1_a -> LI1_a -> ADG2_a", Frequency=second),
     ])
-    assert [row["FREQUENCY"] for row in rows[:3]] == (["2x7"] * 3 if second == "2" else [""] * 3)
-    assert [row["FREQUENCY"] for row in rows[3:]] == ["2x7", f"{second}x7"]
+    expected_parents = ["2x7"] * 3 if second in ["0", "2"] else [""] * 3
+    expected_children = ["2x7", "2x7"] if second == "0" else ["2x7", f"{second}x7"]
+    assert [row["FREQUENCY"] for row in rows[:3]] == expected_parents
+    assert [row["FREQUENCY"] for row in rows[3:]] == expected_children
+
+
+def test_frecuencias_cero_heredan_hacia_abajo_y_arriba():
+    rows, _ = run_transform([
+        cm_row("DV360", "CMP_1", Frequency="1"),
+        cm_row("DV360", "CMP_1 -> IO1_a", Frequency="0"),
+        cm_row("DV360", "CMP_1 -> IO1_a -> LI1_a", Frequency="0"),
+        cm_row("DV360", "CMP_1 -> IO1_a -> LI1_a -> ADG1_a", Frequency="0"),
+        cm_row("DV360", "CMP_2", Frequency="0"),
+        cm_row("DV360", "CMP_2 -> IO2_a", Frequency="1"),
+        cm_row("DV360", "CMP_2 -> IO2_a -> LI2_a", Frequency="0"),
+        cm_row("DV360", "CMP_2 -> IO2_a -> LI2_a -> ADG2_a", Frequency="0"),
+    ])
+    assert [row["FREQUENCY"] for row in rows] == ["1x7"] * 8
+    assert all(row["FREQUENCY"] != "0x7" for row in rows)
 
 
 def test_ancestro_mas_cercano_sin_contaminar_otras_ramas():

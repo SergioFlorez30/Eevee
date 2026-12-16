@@ -1,6 +1,6 @@
 """ALFRED Excel output tests."""
 from config.mapping import ALFRED_COLUMN_ORDER
-from tests.conftest import load_fixture
+from tests.conftest import build_csv, cm_row, load_fixture
 
 
 def validations_by_column(ws):
@@ -63,6 +63,19 @@ def test_dropdowns_principales(excel_from):
     }
     for field, formula in expected.items():
         assert formula in validations.get(column_letter(field), []), field
+
+
+def test_campaign_goal_detectado_conserva_dropdown_completo(excel_from):
+    source = cm_row("TikTok", "Hair Care -> CMP_VV", **{"Media Objective": ""})
+    _, wb = excel_from(build_csv([source]))
+    ws = wb["ALFRED"]
+    goal_cell = f"{column_letter('CAMPAIGN_GOAL')}2"
+    assert ws[goal_cell].value == "Video Views"
+    assert any(
+        goal_cell in validation.sqref
+        and validation.formula1 == '"Video Views,Site Traffic,Brand Consideration,Branded Mission,Target Frequency"'
+        for validation in ws.data_validations.dataValidation
+    )
 
 
 def test_dropdown_type_por_fila(excel_from):

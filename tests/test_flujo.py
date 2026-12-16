@@ -10,6 +10,117 @@ def transform_fixture(name, filename="Plan_MX.csv"):
     return transform(parse_csv(load_fixture(name)), filename)
 
 
+class TestStageCampaignGoalTaxonomia:
+    @pytest.mark.parametrize(
+        "taxo, stage, goal",
+        [
+            ("NonSkip", "Awareness", "Reach"),
+            ("NONSKIPVIDEO", "Awareness", "Reach"),
+            ("AWR", "Awareness", "Reach"),
+            ("vv", "Consideration", "Video Views"),
+            ("VDVs", "Consideration", "Video Views"),
+            ("ENG", "Consideration", "Video Views"),
+            ("TopView", "Awareness", "Reach"),
+            ("Top views", "Awareness", "Reach"),
+            ("TRAFFIC", "Consideration", "Site Traffic"),
+            ("GMV_Max_Product", "Conversion", "Sales"),
+        ],
+    )
+    def test_taxonomia_si_objective_esta_vacio(self, taxo, stage, goal):
+        rows, _ = run_transform([
+            cm_row("TikTok", f"Hair Care -> CMP_{taxo}", **{"Media Objective": ""}),
+        ])
+        assert (rows[0]["STAGE"], rows[0]["CAMPAIGN_GOAL"]) == (stage, goal)
+
+    def test_taxonomia_prevalece_sobre_media_objective(self):
+        rows, errors = run_transform([
+            cm_row("TikTok", "Hair Care -> CMP_VV", **{"Media Objective": "Awareness"}),
+        ])
+        assert (rows[0]["STAGE"], rows[0]["CAMPAIGN_GOAL"]) == ("Consideration", "Video Views")
+        assert not any("taxonomy signals" in error for error in errors)
+
+    def test_senales_que_apuntan_al_mismo_goal_no_generan_conflicto(self):
+        rows, errors = run_transform([
+            cm_row("TikTok", "Hair Care -> CMP_AWR_TopView", **{"Media Objective": ""}),
+        ])
+        assert (rows[0]["STAGE"], rows[0]["CAMPAIGN_GOAL"]) == ("Awareness", "Reach")
+        assert not any("Conflicting taxonomy signals" in error for error in errors)
+
+    def test_senales_distintas_se_reportan_sin_elegir_goal(self):
+        rows, errors = run_transform([
+            cm_row("TikTok", "Hair Care -> CMP_VV_TRAFFIC", **{"Media Objective": ""}),
+        ])
+        assert (rows[0]["STAGE"], rows[0]["CAMPAIGN_GOAL"]) == ("Consideration", "")
+        assert any("Conflicting taxonomy signals" in error for error in errors)
+
+    def test_objective_desconocido_no_influye(self):
+        rows, errors = run_transform([
+            cm_row("TikTok", "Hair Care -> CMP_VV", **{"Media Objective": "Otro"}),
+        ])
+        assert (rows[0]["STAGE"], rows[0]["CAMPAIGN_GOAL"]) == ("Consideration", "Video Views")
+        assert not any("Media Objective" in error for error in errors)
+
+    def test_sin_senal_no_inventa_goal_ni_stage(self):
+        rows, errors = run_transform([
+            cm_row("TikTok", "Hair Care -> CMP_unknown", **{"Media Objective": "Awareness"}),
+        ])
+        assert (rows[0]["STAGE"], rows[0]["CAMPAIGN_GOAL"]) == ("", "")
+        assert any("Missing mandatory field 'STAGE'" in error for error in errors)
+
+    def test_filas_padre_heredan_goal_unanime_de_descendientes(self):
+        rows, _ = run_transform([
+            cm_row("DV360", "Hair Care -> IO1_plain -> LI1_VV", **{"Media Objective": ""}),
+        ])
+        assert [(row["STAGE"], row["CAMPAIGN_GOAL"]) for row in rows] == [
+            ("Consideration", "Video Views"),
+        ] * 4
+
+    def test_padre_hereda_solo_si_todos_los_descendientes_coinciden(self):
+        rows, _ = run_transform([
+            cm_row("DV360", "Hair Care -> IO1_plain -> LI1_REACH", **{"Media Objective": ""}),
+            cm_row("DV360", "Hair Care -> IO1_plain -> LI2_REACH", **{"Media Objective": ""}),
+        ])
+        io = next(row for row in rows if row["LEVEL"] == "Insertion Order")
+        assert (io["STAGE"], io["CAMPAIGN_GOAL"]) == ("Awareness", "Reach")
+
+    def test_campaign_sintetica_mixta_no_inventa_stage_ni_reporta_obligatorio(self):
+        rows, errors = run_transform([
+            cm_row("DV360", "Hair Care -> IO1_plain -> LI1_REACH", **{"Media Objective": ""}),
+            cm_row("DV360", "Hair Care -> IO2_plain -> LI2_ENG", **{"Media Objective": ""}),
+        ])
+        campaign = rows[0]
+        assert campaign["LEVEL"] == "Campaign"
+        assert campaign["__IMPLICIT"] is True
+        assert (campaign["STAGE"], campaign["CAMPAIGN_GOAL"]) == ("", "")
+        assert "Row 1: Missing mandatory field 'STAGE'" not in errors
+        assert all((row["STAGE"], row["CAMPAIGN_GOAL"]) in [
+            ("Awareness", "Reach"), ("Consideration", "Video Views"),
+        ] for row in rows[1:])
+
+    def test_hereda_senal_del_ancestro_mas_cercano(self):
+        rows, _ = run_transform([
+            cm_row("TikTok", "Hair Care -> CMP_REACH -> ADG1_TRAFFIC", **{"Media Objective": ""}),
+            cm_row("TikTok", "Hair Care -> CMP_REACH -> ADG2_plain", **{"Media Objective": ""}),
+        ])
+        assert [(r["STAGE"], r["CAMPAIGN_GOAL"]) for r in rows] == [
+            ("Consideration", "Site Traffic"), ("Awareness", "Reach"),
+        ]
+
+    def test_filas_generadas_heredan_senal_del_ancestro(self):
+        rows, _ = run_transform([
+            cm_row("DV360", "Hair Care -> CMP_REACH -> IO1_plain", **{"Media Objective": ""}),
+        ])
+        assert all((r["STAGE"], r["CAMPAIGN_GOAL"]) == ("Awareness", "Reach") for r in rows)
+
+    def test_conflicto_en_ancestro_no_se_reemplaza_por_otro_mas_lejano(self):
+        rows, errors = run_transform([
+            cm_row("DV360", "Hair Care -> CMP_REACH -> IO1_VV_TRAFFIC -> LI1_plain",
+                   **{"Media Objective": ""}),
+        ])
+        assert (rows[2]["STAGE"], rows[2]["CAMPAIGN_GOAL"]) == ("Consideration", "")
+        assert any("Row 3: Conflicting taxonomy signals" in error for error in errors)
+
+
 class TestTargetAudienceJerarquia:
     @pytest.mark.parametrize("platform", ["Meta", "TikTok"])
     @pytest.mark.parametrize(
@@ -238,7 +349,7 @@ class TestPlataformasDosNiveles:
 class TestCasteoDeValores:
     def test_fechas_montos_y_catalogos(self):
         rows, _ = run_transform([
-            cm_row("TikTok", "Hair Care -> CMP_1",
+            cm_row("TikTok", "Hair Care -> CMP_1_VV",
                    **{"Start Date": "2026-09-05", "End Date": "30/09/2026",
                       "Billable Budget": "$1,234.50", "Total Budget": "1.500,25",
                       "Target Audience": "M_25-44", "Media Objective": "Consideration"}),
@@ -275,7 +386,7 @@ class TestCasteoDeValores:
 class TestValidacionObligatorios:
     def test_plataforma_desconocida_se_omite_con_aviso(self):
         rows, errors = run_transform([
-            cm_row("Pinterest", "Hair Care -> CMP_1"),
+            cm_row("Pinterest", "Hair Care -> CMP_1_REACH"),
             cm_row("Snapchat", "Hair Care -> CMP_2"),
         ])
         assert [r["ID"] for r in rows] == ["P1"]
@@ -285,7 +396,7 @@ class TestValidacionObligatorios:
 
     def test_line_item_sin_codigo_se_omite_con_aviso(self):
         rows, errors = run_transform([
-            cm_row("Meta", "Hair Care -> CMP_1"),
+            cm_row("Meta", "Hair Care -> CMP_1_REACH"),
             cm_row("Meta", "Hair Care sin codigo"),
         ])
         assert [r["ID"] for r in rows] == ["M1"]
@@ -295,7 +406,7 @@ class TestValidacionObligatorios:
 
     def test_fila_sin_line_item_ni_plataforma_no_genera_aviso(self):
         _, errors = run_transform([
-            cm_row("Meta", "Hair Care -> CMP_1"),
+            cm_row("Meta", "Hair Care -> CMP_1_REACH"),
             cm_row("", "", Brand="Total"),
         ])
         assert errors == []
@@ -310,7 +421,7 @@ class TestValidacionObligatorios:
         [
             ({"Target Audience": ""}, "GENDER"),
             ({"Target Audience": "W"}, "AGE_RANGE"),
-            ({"Media Objective": "Otro"}, "STAGE"),
+            ({}, "STAGE"),
             ({"Cost Type": "N/A"}, "PRICING_MODEL"),
             ({"Brand": ""}, "BRAND"),
             ({"Start Date": "abc"}, "START_DAY"),
@@ -388,9 +499,9 @@ class TestRun:
     def test_volumen_grande(self):
         rows = []
         for c in range(1, 201):
-            rows.append(cm_row("TikTok", f"Hair Care -> CMP_{c}"))
+            rows.append(cm_row("TikTok", f"Hair Care -> CMP_{c}_REACH"))
             for a in range(1, 25):
-                rows.append(cm_row("TikTok", f"Hair Care -> CMP_{c} -> ADG{a}_x"))
+                rows.append(cm_row("TikTok", f"Hair Care -> CMP_{c}_REACH -> ADG{a}_REACH"))
         output, errors = run_transform(rows)
         assert len(output) == 5000
         assert errors == []
@@ -403,8 +514,8 @@ class TestDuplicadosIgnorados:
     def _bloque(self, publisher_id, cpm=""):
         extra = {"Publisher ID": publisher_id, "Planned CPM": cpm}
         return [
-            cm_row("TikTok", "Hair Care -> CMP_1", **extra),
-            cm_row("TikTok", "Hair Care -> CMP_1 -> ADG1_a", **extra),
+            cm_row("TikTok", "Hair Care -> CMP_1_REACH", **extra),
+            cm_row("TikTok", "Hair Care -> CMP_1_REACH -> ADG1_REACH", **extra),
         ]
 
     def test_filas_que_solo_difieren_en_publisher_id_salen_una_vez(self):

@@ -67,4 +67,4 @@ def test_multiple_nonzero_alternatives_preserve_all_rows():
 def test_unique_zero_record_is_preserved():
     rows, _ = run_transform([source("TikTok", "CMP_1", 0, 0)])
     assert len(rows) == 1
-    assert rows[0]["FREQUENCY"] == "0x7"
+    assert rows[0]["FREQUENCY"] == ""
